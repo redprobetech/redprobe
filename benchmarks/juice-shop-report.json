@@ -1,0 +1,11 @@
+[
+  {
+    "title": "Directory listing exposed at /ftp",
+    "severity": "medium",
+    "confidence": "confirmed",
+    "endpoint": "http://localhost:3000/ftp",
+    "evidence": "HTTP 200 on /ftp",
+    "impact": "Internal files are downloadable without authentication.",
+    "remediation": "Disable directory listing and remove sensitive files from the web root."
+  }
+]

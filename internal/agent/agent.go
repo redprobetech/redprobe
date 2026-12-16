@@ -1,0 +1,257 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"redprobe/internal/scanner"
+	"redprobe/internal/verify"
+)
+
+// Verifier checks ownership and scope. *verify.Verifier implements it.
+type Verifier interface {
+	CheckOwnership(ctx context.Context, domain, token string) error
+	ValidateTargetURL(ctx context.Context, rawURL, rootDomain string, allowLocal bool) error
+}
+
+// Scanner runs recon and probe tools. *scanner.Tools implements it.
+type Scanner interface {
+	Subfinder(ctx context.Context, domain string) ([]string, error)
+	Httpx(ctx context.Context, targets []string) (string, error)
+	Katana(ctx context.Context, targetURL string) (string, error)
+	Nuclei(ctx context.Context, targetURL, tags string) (string, error)
+	Dalfox(ctx context.Context, targetURL string) (string, error)
+}
+
+var (
+	_ Verifier = (*verify.Verifier)(nil)
+	_ Scanner  = (*scanner.Tools)(nil)
+)
+
+type Config struct {
+	Target      string // e.g. https://example.com
+	RootDomain  string // e.g. example.com
+	VerifyToken string
+	SkipVerify  bool // ONLY for local Juice Shop benchmarks
+	AllowLocal  bool // ONLY for local Juice Shop benchmarks
+	MaxSteps    int
+	Emit        func(stage, msg string)
+
+	// Dependencies. LLM is required; the others default to the real implementations.
+	LLM      LLM
+	Verifier Verifier
+	Scanner  Scanner
+	HTTP     HTTPDoer // used by the http_probe tool
+}
+
+type PlanAction struct {
+	Done   bool   `json:"done"`
+	Reason string `json:"reason"`
+	Tool   string `json:"tool"`   // nuclei | dalfox | http_probe
+	Target string `json:"target"` // URL inside scope
+	Tags   string `json:"tags"`   // optional nuclei tags
+}
+
+type Finding struct {
+	Title       string `json:"title"`
+	Severity    string `json:"severity"`
+	Confidence  string `json:"confidence"`
+	Endpoint    string `json:"endpoint"`
+	Evidence    string `json:"evidence"`
+	Impact      string `json:"impact"`
+	Remediation string `json:"remediation"`
+}
+
+const maxObservation = 6000
+
+func Run(ctx context.Context, cfg Config) ([]Finding, error) {
+	if cfg.LLM == nil {
+		return nil, errors.New("agent: Config.LLM is required")
+	}
+	if cfg.MaxSteps <= 0 {
+		cfg.MaxSteps = 6
+	}
+	emit := cfg.Emit
+	if emit == nil {
+		emit = func(stage, msg string) { fmt.Printf("[%s] %s\n", stage, msg) }
+	}
+	ver := cfg.Verifier
+	if ver == nil {
+		ver = verify.New()
+	}
+	sc := cfg.Scanner
+	if sc == nil {
+		sc = scanner.New()
+	}
+	httpc := cfg.HTTP
+	if httpc == nil {
+		// http_probe must not follow redirects out of scope (SSRF / scope escape).
+		httpc = &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return errors.New("too many redirects")
+				}
+				return ver.ValidateTargetURL(req.Context(), req.URL.String(), cfg.RootDomain, cfg.AllowLocal)
+			},
+		}
+	}
+
+	// Stage 1: Verify ownership + scope
+	emit("verify", "Checking domain authorization...")
+	if !cfg.SkipVerify {
+		if err := ver.CheckOwnership(ctx, cfg.RootDomain, cfg.VerifyToken); err != nil {
+			return nil, err
+		}
+	}
+	if err := ver.ValidateTargetURL(ctx, cfg.Target, cfg.RootDomain, cfg.AllowLocal); err != nil {
+		return nil, err
+	}
+
+	// Stage 2: Deterministic Recon
+	emit("recon", "Discovering subdomains and live services...")
+	subs := []string{cfg.Target}
+	if !cfg.AllowLocal {
+		found, err := sc.Subfinder(ctx, cfg.RootDomain)
+		if err != nil {
+			emit("recon", "subfinder failed, using root domain only: "+err.Error())
+		}
+		subs = subs[:0]
+		for _, s := range found {
+			// Never feed unvalidated hosts (e.g. subdomains pointing at private IPs) to active tools.
+			if ver.ValidateTargetURL(ctx, "https://"+s, cfg.RootDomain, false) == nil {
+				subs = append(subs, s)
+			}
+		}
+		if len(subs) == 0 {
+			subs = []string{cfg.Target}
+		}
+	}
+	httpxOut, err := sc.Httpx(ctx, subs)
+	if err != nil {
+		emit("recon", "httpx failed: "+err.Error())
+	}
+	emit("recon", "Crawling endpoints with katana...")
+	katanaOut, err := sc.Katana(ctx, cfg.Target)
+	if err != nil {
+		emit("recon", "katana failed: "+err.Error())
+	}
+
+	// Stage 3: Bounded LLM Planner Loop
+	observations := []string{"HTTPX:\n" + httpxOut, "KATANA:\n" + katanaOut}
+
+	for step := 1; step <= cfg.MaxSteps; step++ {
+		emit("probe", fmt.Sprintf("Planning step %d/%d...", step, cfg.MaxSteps))
+		action, err := nextAction(ctx, cfg.LLM, cfg.Target, observations)
+		if err != nil {
+			return nil, fmt.Errorf("planner error: %w", err)
+		}
+		if action.Done {
+			emit("probe", "Planner finished: "+action.Reason)
+			break
+		}
+		if err := ver.ValidateTargetURL(ctx, action.Target, cfg.RootDomain, cfg.AllowLocal); err != nil {
+			emit("probe", fmt.Sprintf("Step %d blocked: %v", step, err))
+			observations = append(observations, fmt.Sprintf("Step %d blocked (scope): %v", step, err))
+			continue
+		}
+
+		emit("probe", fmt.Sprintf("Running %s on %s (%s)", action.Tool, action.Target, action.Reason))
+		var out string
+		var toolErr error
+		switch action.Tool {
+		case "nuclei":
+			out, toolErr = sc.Nuclei(ctx, action.Target, action.Tags)
+		case "dalfox":
+			out, toolErr = sc.Dalfox(ctx, action.Target)
+		case "http_probe":
+			out, toolErr = safeHTTPProbe(ctx, httpc, action.Target)
+		default:
+			out = "unknown tool: " + action.Tool
+		}
+		if toolErr != nil {
+			emit("probe", fmt.Sprintf("%s failed: %v", action.Tool, toolErr))
+			out = fmt.Sprintf("%s\nERROR: %v", out, toolErr)
+		}
+		observations = append(observations, fmt.Sprintf("STEP %d (%s %s):\n%s", step, action.Tool, action.Target, clip(out, maxObservation)))
+	}
+
+	// Stage 4: Confirm & Write Findings
+	emit("report", "Confirming findings and drafting report...")
+	return synthesizeFindings(ctx, cfg.LLM, cfg.Target, observations)
+}
+
+func safeHTTPProbe(ctx context.Context, client HTTPDoer, rawURL string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "redprobe/0.1")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+	keys := make([]string, 0, len(resp.Header))
+	for k := range resp.Header {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	fmt.Fprintf(&b, "HTTP %d\n", resp.StatusCode)
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s: %s\n", k, strings.Join(resp.Header[k], ", "))
+	}
+	fmt.Fprintf(&b, "\n%s", string(body))
+	return b.String(), nil
+}
+
+func clip(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "\n...[truncated]"
+}
+
+func nextAction(ctx context.Context, llm LLM, target string, obs []string) (PlanAction, error) {
+	system := `You are Redprobe's security planner. Return ONLY valid JSON: {"done": bool, "reason": string, "tool": "nuclei|dalfox|http_probe", "target": "<url inside scope>", "tags": "<optional nuclei tags>"}.
+Pick the next focused, non-destructive check for the detected stack. Set done=true when no further high-signal checks remain.`
+	user := fmt.Sprintf("Target: %s\n\nObservations so far:\n%s", target, strings.Join(obs, "\n---\n"))
+	raw, err := llm.CompleteJSON(ctx, system, user)
+	if err != nil {
+		return PlanAction{}, err
+	}
+	var a PlanAction
+	if err := json.Unmarshal([]byte(extractJSON(raw)), &a); err != nil {
+		return PlanAction{}, fmt.Errorf("parse planner JSON: %w", err)
+	}
+	return a, nil
+}
+
+func synthesizeFindings(ctx context.Context, llm LLM, target string, obs []string) ([]Finding, error) {
+	system := `You are Redprobe's finding verifier. Return ONLY valid JSON: {"findings": [{"title","severity","confidence","endpoint","evidence","impact","remediation"}]}.
+Drop unverified noise. Only include findings backed by concrete evidence in the observations. Severity must be critical|high|medium|low|info.`
+	user := fmt.Sprintf("Target: %s\n\nAll scan observations:\n%s", target, strings.Join(obs, "\n---\n"))
+	raw, err := llm.CompleteJSON(ctx, system, user)
+	if err != nil {
+		return nil, err
+	}
+	var wrap struct {
+		Findings []Finding `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(extractJSON(raw)), &wrap); err != nil {
+		return nil, fmt.Errorf("parse findings JSON: %w", err)
+	}
+	if wrap.Findings == nil {
+		wrap.Findings = []Finding{}
+	}
+	return wrap.Findings, nil
+}

@@ -1,0 +1,164 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func chatBody(content string) string {
+	b, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": content}}}})
+	return string(b)
+}
+
+func TestExtractJSON(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, in, want string }{
+		{"plain", `{"a":1}`, `{"a":1}`},
+		{"fenced json", "```json\n{\"a\":1}\n```", `{"a":1}`},
+		{"fenced bare", "```\n{\"a\":1}\n```", `{"a":1}`},
+		{"prose around", "Sure! Here you go: {\"a\":{\"b\":2}} hope it helps", `{"a":{"b":2}}`},
+		{"no json untouched", "  nope  ", "nope"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := extractJSON(tc.in); got != tc.want {
+				t.Fatalf("got %q want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpenAIClientRequestAndResponse(t *testing.T) {
+	t.Parallel()
+	var gotAuth, gotPath, gotModel, gotUser string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth, gotPath = r.Header.Get("Authorization"), r.URL.Path
+		var p struct {
+			Model    string                           `json:"model"`
+			Messages []struct{ Role, Content string } `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		gotModel = p.Model
+		if len(p.Messages) == 2 {
+			gotUser = p.Messages[1].Content
+		}
+		_, _ = w.Write([]byte(chatBody(`{"ok":true}`)))
+	}))
+	defer srv.Close()
+
+	c := NewOpenAIClient(LLMConfig{APIKey: "k", BaseURL: srv.URL + "/v1/", Model: "m1"})
+	out, err := c.CompleteJSON(context.Background(), "sys", "usr")
+	if err != nil || out != `{"ok":true}` {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	if gotAuth != "Bearer k" || gotPath != "/v1/chat/completions" || gotModel != "m1" || gotUser != "usr" {
+		t.Fatalf("auth=%q path=%q model=%q user=%q", gotAuth, gotPath, gotModel, gotUser)
+	}
+}
+
+func TestOpenAIClientDefaults(t *testing.T) {
+	t.Parallel()
+	c := NewOpenAIClient(LLMConfig{})
+	if c.cfg.BaseURL != "https://api.openai.com/v1" || c.cfg.Model != "gpt-4o-mini" || c.cfg.HTTP == nil {
+		t.Fatalf("defaults not applied: %+v", c.cfg)
+	}
+}
+
+func TestOpenAIClientErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		doer    HTTPDoer
+		wantErr string
+	}{
+		{"http 401", doerFunc(func(*http.Request) (*http.Response, error) { return resp(401, `{"error":"bad key"}`, nil), nil }), "LLM HTTP 401"},
+		{"http 500", doerFunc(func(*http.Request) (*http.Response, error) { return resp(500, "oops", nil), nil }), "LLM HTTP 500: oops"},
+		{"transport error", doerFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("conn refused") }), "conn refused"},
+		{"malformed body", doerFunc(func(*http.Request) (*http.Response, error) { return resp(200, "not json", nil), nil }), "decode LLM response"},
+		{"no choices", doerFunc(func(*http.Request) (*http.Response, error) { return resp(200, `{"choices":[]}`, nil), nil }), "empty LLM response"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := NewOpenAIClient(LLMConfig{APIKey: "k", HTTP: tc.doer})
+			_, err := c.CompleteJSON(context.Background(), "s", "u")
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err=%v want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestNextAction(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		llm     *mockLLM
+		want    PlanAction
+		wantErr string
+	}{
+		{"plain", &mockLLM{responses: []string{`{"done":false,"reason":"r","tool":"nuclei","target":"https://example.com","tags":"exposure"}`}},
+			PlanAction{Reason: "r", Tool: "nuclei", Target: "https://example.com", Tags: "exposure"}, ""},
+		{"code fenced", &mockLLM{responses: []string{"```json\n{\"done\":true,\"reason\":\"enough\"}\n```"}},
+			PlanAction{Done: true, Reason: "enough"}, ""},
+		{"invalid json", &mockLLM{responses: []string{"I cannot help"}}, PlanAction{}, "parse planner JSON"},
+		{"llm error", &mockLLM{err: errors.New("rate limited")}, PlanAction{}, "rate limited"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := nextAction(context.Background(), tc.llm, "https://example.com", []string{"obs"})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err=%v want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("got %+v err=%v want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSynthesizeFindings(t *testing.T) {
+	t.Parallel()
+	one := `{"findings":[{"title":"Missing CSP","severity":"low","confidence":"confirmed","endpoint":"https://example.com","evidence":"no header","impact":"i","remediation":"r"}]}`
+	tests := []struct {
+		name    string
+		llm     *mockLLM
+		wantLen int
+		wantErr string
+	}{
+		{"plain", &mockLLM{responses: []string{one}}, 1, ""},
+		{"fenced", &mockLLM{responses: []string{"```json\n" + one + "\n```"}}, 1, ""},
+		{"empty list", &mockLLM{responses: []string{`{"findings":[]}`}}, 0, ""},
+		{"missing key yields empty non-nil", &mockLLM{responses: []string{`{}`}}, 0, ""},
+		{"bad json", &mockLLM{responses: []string{"{nope"}}, 0, "parse findings JSON"},
+		{"llm error", &mockLLM{err: errors.New("LLM HTTP 500")}, 0, "LLM HTTP 500"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := synthesizeFindings(context.Background(), tc.llm, "https://example.com", []string{"o"})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err=%v want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got == nil || len(got) != tc.wantLen {
+				t.Fatalf("got=%#v err=%v", got, err)
+			}
+			if tc.wantLen == 1 && got[0].Title != "Missing CSP" {
+				t.Fatalf("unexpected finding %+v", got[0])
+			}
+		})
+	}
+}
