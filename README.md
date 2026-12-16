@@ -1,0 +1,126 @@
+# Redprobe
+
+**Open-source AI pentester in a single Go binary.**
+
+Redprobe maps your web attack surface, uses an LLM planner to run targeted security checks based on what it finds, confirms findings to cut false positives, and writes a clean JSON report with impact and remediation for each issue.
+
+- **Website and managed service:** [redprobe.tech](https://redprobe.tech)
+- **License:** [MIT](./LICENSE)
+
+---
+
+## Why Redprobe?
+
+Most automated scanners flood you with hundreds of unverified alerts. Redprobe pairs proven open-source security tools (`subfinder`, `httpx`, `katana`, `nuclei`, `dalfox`) with a bounded AI agent that:
+
+1. **Verifies domain ownership** before sending a single active probe.
+2. **Maps live hosts and endpoints** of the target.
+3. **Plans targeted checks** instead of blindly firing every template.
+4. **Confirms findings** and reports only what it could back with evidence.
+
+## Quickstart
+
+### Run with Docker (includes all scanner binaries)
+
+```bash
+docker build -t redprobe -f sandbox/Dockerfile .
+docker run --rm -e LLM_API_KEY redprobe \
+  -target https://your-verified-domain.com -token <your-verify-token>
+```
+
+### Build from source
+
+Requires Go 1.26+ and the scanner binaries (`subfinder`, `httpx`, `katana`, `nuclei`, `dalfox`) on your `PATH`.
+
+```bash
+go build -o redprobe ./cmd/cli
+export LLM_API_KEY="your-key"
+./redprobe -target https://example.com -token <your-verify-token> -out report.json
+```
+
+### Verify domain ownership
+
+Before scanning, prove you control the domain with one of:
+
+- A DNS TXT record `redprobe-verify=<token>` on `_redprobe-verify.example.com` (or on the apex domain), or
+- A file at `https://example.com/.well-known/redprobe-verify.txt` containing `redprobe-verify=<token>`.
+
+Then pass the same token with `-token`.
+
+### Flags
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `-target` | (required) | Target URL, e.g. `https://example.com` |
+| `-token` | | Ownership verification token |
+| `-severity` | `medium,high,critical` | nuclei severities to report |
+| `-max-steps` | `6` | Maximum LLM planner steps |
+| `-out` | `report.json` | Output report path |
+| `-skip-verify` | `false` | Skip ownership check (local benchmarks only) |
+| `-allow-local` | `false` | Allow localhost/private IPs (local benchmarks only) |
+
+### Environment
+
+| Variable | Description |
+| :--- | :--- |
+| `LLM_API_KEY` | API key for an OpenAI-compatible provider |
+| `LLM_BASE_URL` | Optional custom endpoint (e.g. a local OpenAI-compatible server) |
+| `LLM_MODEL` | Model name (default `gpt-4o-mini`) |
+
+## Architecture
+
+Redprobe runs a deterministic 4-stage pipeline with hard-coded safety guardrails:
+
+1. **Verify:** confirms domain control via DNS TXT or a well-known file.
+2. **Recon:** runs `subfinder`, `httpx` and `katana` with strict timeouts.
+3. **Targeted probe:** a bounded LLM loop (6 steps by default) chooses stack-specific `nuclei` tags, `dalfox` XSS checks, and safe HTTP probes.
+4. **Confirm and report:** deduplicates findings, keeps those with evidence, and writes the report.
+
+### Built-in safety guardrails
+
+- Strict scope: only the verified domain and its subdomains, re-checked on every redirect.
+- Private, loopback, CGNAT, multicast and cloud-metadata addresses are blocked.
+- Non-destructive checks only (no DoS or intrusive templates).
+- Per-tool timeouts and capped tool output.
+
+## Project layout
+
+```
+cmd/cli/            CLI entry point
+internal/verify/    domain ownership verification
+internal/scanner/   wrappers around the scanner binaries
+internal/agent/     pipeline and LLM planner
+sandbox/Dockerfile  container with all scanner binaries
+benchmarks/         local fake LLM and a sample OWASP Juice Shop report
+```
+
+## Testing
+
+```bash
+go test -race -count=1 ./...
+```
+
+Unit tests are fully isolated: DNS, HTTP, scanner binaries and the LLM are injected and replaced with hand-written mocks, so tests never touch the network.
+
+## Benchmark (OWASP Juice Shop)
+
+To run the pipeline locally against [OWASP Juice Shop](https://github.com/juice-shop/juice-shop) without an LLM key, start Juice Shop on port 3000, then:
+
+```bash
+go run ./benchmarks/fakellm -target http://localhost:3000 &
+LLM_BASE_URL=http://127.0.0.1:8099/v1 ./redprobe \
+  -target http://localhost:3000 -skip-verify -allow-local \
+  -severity low,medium,high,critical -out report.json
+```
+
+A sample report is in [`benchmarks/juice-shop-report.json`](./benchmarks/juice-shop-report.json).
+
+## Managed service
+
+Want continuous security testing without running infrastructure or triaging reports yourself? We run the full process for agencies and enterprise teams, including white-labeled client reports and re-testing.
+
+**[Learn more at redprobe.tech](https://redprobe.tech)**
+
+## Legal
+
+Only run Redprobe against systems you own or have explicit written authorization to test.
