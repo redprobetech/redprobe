@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"redprobe/internal/verify"
+	"github.com/redprobetech/redprobe/internal/verify"
 )
 
 const findingsJSON = `{"findings":[{"title":"Exposed /ftp","severity":"medium","confidence":"confirmed","endpoint":"https://example.com/ftp","evidence":"HTTP 200","impact":"i","remediation":"r"}]}`
