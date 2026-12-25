@@ -15,7 +15,7 @@ Requires Go 1.26 or later.
 ```bash
 git clone git@github.com:redprobetech/redprobe.git
 cd redprobe
-go build -o redprobe ./cmd/cli
+go build -o redprobe ./cmd/redprobe
 go test -race -count=1 ./...
 ```
 

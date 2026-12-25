@@ -23,7 +23,7 @@ type HTTPDoer interface {
 }
 
 // LLMConfig configures the OpenAI-compatible chat-completions client.
-// The agent never reads environment variables; cmd/cli fills this in.
+// The agent never reads environment variables; cmd/redprobe fills this in.
 type LLMConfig struct {
 	APIKey  string
 	BaseURL string // default https://api.openai.com/v1
