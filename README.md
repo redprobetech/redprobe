@@ -48,7 +48,7 @@ redprobe version
 go install github.com/redprobetech/redprobe/cmd/redprobe@latest
 ```
 
-The installed binary is named `cli` (after its directory). Rename it to `redprobe` if you like, or build from source as shown below.
+This installs the `redprobe` binary into `$(go env GOBIN)`, or `$(go env GOPATH)/bin` if GOBIN is not set.
 
 Redprobe calls the scanner binaries (`subfinder`, `httpx`, `katana`, `nuclei`, `dalfox`), so they must be on your `PATH`. The Docker image above includes them.
 
@@ -152,3 +152,9 @@ Only run Redprobe against systems you own or have explicit written authorization
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md).
+
+## Community
+
+- [Governance](./GOVERNANCE.md): how the project is maintained and how decisions are made.
+- [Code of Conduct](./CODE_OF_CONDUCT.md)
+- [Security policy](./SECURITY.md)
