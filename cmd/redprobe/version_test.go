@@ -50,6 +50,10 @@ func TestVersionString(t *testing.T) {
 		{"ldflags commit without date", "0.1.0", "abcdef1234567890", "", vcs, "redprobe 0.1.0 (abcdef123456) go"},
 		{"fallback to vcs info", "dev", "", "", vcs, "redprobe dev (0123456789ab, 2026-12-22T00:00:00Z) go"},
 		{"short commit", "0.1.0", "abc", "", nil, "redprobe 0.1.0 (abc) go"},
+		{"go install module version", "dev", "", "", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.1"}}, "redprobe 0.1.1 go"},
+		{"go install pseudo-version", "dev", "", "", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.2-0.20261225170000-4a1e19f53409"}}, "redprobe 0.1.2-0.20261225170000-4a1e19f53409 go"},
+		{"local build reports devel", "dev", "", "", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, "redprobe dev go"},
+		{"ldflags version wins over module version", "0.1.1", "", "", &debug.BuildInfo{Main: debug.Module{Version: "v9.9.9"}}, "redprobe 0.1.1 go"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

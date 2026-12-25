@@ -5,6 +5,7 @@ import (
 	"io"
 	"runtime"
 	"runtime/debug"
+	"strings"
 )
 
 // Build information. Release builds set these via -ldflags "-X main.version=...".
@@ -27,8 +28,13 @@ func isVersionRequest(args []string) bool {
 }
 
 // versionString returns the human-readable version line.
-// When ldflags did not set a commit, it falls back to the VCS data embedded by the Go toolchain.
+// When ldflags did not set a version (for example after `go install ...@v0.1.1`), it uses the
+// module version recorded by the Go toolchain. When ldflags did not set a commit, it falls back
+// to the VCS data embedded by the Go toolchain.
 func versionString(version, commit, date string, info *debug.BuildInfo) string {
+	if version == "dev" && info != nil && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		version = strings.TrimPrefix(info.Main.Version, "v")
+	}
 	if commit == "" && info != nil {
 		for _, s := range info.Settings {
 			if s.Key == "vcs.revision" {
