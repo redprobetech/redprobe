@@ -2,6 +2,11 @@
 
 **Open-source AI pentester in a single Go binary.**
 
+[![CI](https://github.com/redprobetech/redprobe/actions/workflows/ci.yml/badge.svg)](https://github.com/redprobetech/redprobe/actions/workflows/ci.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/redprobetech/redprobe)](https://goreportcard.com/report/github.com/redprobetech/redprobe)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Go Reference](https://pkg.go.dev/badge/github.com/redprobetech/redprobe.svg)](https://pkg.go.dev/github.com/redprobetech/redprobe)
+
 Redprobe maps your web attack surface, uses an LLM planner to run targeted security checks based on what it finds, confirms findings to cut false positives, and writes a clean JSON report with impact and remediation for each issue.
 
 - **Website and managed service:** [redprobe.tech](https://redprobe.tech)
@@ -27,6 +32,26 @@ docker build -t redprobe -f sandbox/Dockerfile .
 docker run --rm -e LLM_API_KEY redprobe \
   -target https://your-verified-domain.com -token <your-verify-token>
 ```
+
+### Install
+
+**Release binaries.** Download the archive for your OS and architecture from [GitHub Releases](https://github.com/redprobetech/redprobe/releases), verify it against `checksums.txt`, and put `redprobe` on your `PATH`:
+
+```bash
+tar -xzf redprobe_<version>_linux_amd64.tar.gz
+sudo install redprobe /usr/local/bin/
+redprobe version
+```
+
+**With Go** (requires Go 1.26+):
+
+```bash
+go install github.com/redprobetech/redprobe/cmd/cli@latest
+```
+
+The installed binary is named `cli` (after its directory). Rename it to `redprobe` if you like, or build from source as shown below.
+
+Redprobe calls the scanner binaries (`subfinder`, `httpx`, `katana`, `nuclei`, `dalfox`), so they must be on your `PATH`. The Docker image above includes them.
 
 ### Build from source
 
@@ -117,10 +142,14 @@ A sample report is in [`benchmarks/juice-shop-report.json`](./benchmarks/juice-s
 
 ## Managed service
 
-Want continuous security testing without running infrastructure or triaging reports yourself? We run the full process for agencies and enterprise teams, including white-labeled client reports and re-testing.
+Want continuous security testing without running infrastructure or triaging reports yourself? I run the full process for agencies and enterprise teams, including white-labeled client reports and re-testing.
 
 **[Learn more at redprobe.tech](https://redprobe.tech)**
 
-## Legal
+## Responsible use
 
-Only run Redprobe against systems you own or have explicit written authorization to test.
+Only run Redprobe against systems you own or have explicit written authorization to test. You are responsible for complying with applicable laws and with the target owner's rules of engagement. See [SECURITY.md](./SECURITY.md) to report a vulnerability in Redprobe itself.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md).

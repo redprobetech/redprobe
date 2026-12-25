@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"redprobe/internal/scanner"
-	"redprobe/internal/verify"
+	"github.com/redprobetech/redprobe/internal/scanner"
+	"github.com/redprobetech/redprobe/internal/verify"
 )
 
 // Verifier checks ownership and scope. *verify.Verifier implements it.
@@ -198,7 +198,7 @@ func safeHTTPProbe(ctx context.Context, client HTTPDoer, rawURL string) (string,
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 	keys := make([]string, 0, len(resp.Header))
 	for k := range resp.Header {

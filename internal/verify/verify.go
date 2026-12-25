@@ -74,7 +74,7 @@ func (v *Verifier) CheckOwnership(ctx context.Context, domain, expectedToken str
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+domain+"/.well-known/redprobe-verify.txt", nil)
 	if err == nil {
 		if resp, err := v.httpDoer().Do(req); err == nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			if resp.StatusCode == http.StatusOK && strings.TrimSpace(string(body)) == expected {
 				return nil

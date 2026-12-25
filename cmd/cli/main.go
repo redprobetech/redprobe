@@ -9,11 +9,16 @@ import (
 	"os"
 	"os/signal"
 
-	"redprobe/internal/agent"
-	"redprobe/internal/scanner"
+	"github.com/redprobetech/redprobe/internal/agent"
+	"github.com/redprobetech/redprobe/internal/scanner"
 )
 
 func main() {
+	if isVersionRequest(os.Args[1:]) {
+		printVersion(os.Stdout)
+		return
+	}
+
 	target := flag.String("target", "", "Target URL (e.g. https://example.com)")
 	token := flag.String("token", "", "Ownership verification token")
 	skipVerify := flag.Bool("skip-verify", false, "Skip DNS/file check (local benchmarks only)")
