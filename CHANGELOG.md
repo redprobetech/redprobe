@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-25
+
 ### Fixed
 
 - `go install` now installs the binary as `redprobe` instead of `cli` (entry point moved from `cmd/cli` to `cmd/redprobe`).
