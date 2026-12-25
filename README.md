@@ -3,7 +3,6 @@
 **Open-source AI pentester in a single Go binary.**
 
 [![CI](https://github.com/redprobetech/redprobe/actions/workflows/ci.yml/badge.svg)](https://github.com/redprobetech/redprobe/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/redprobetech/redprobe)](https://goreportcard.com/report/github.com/redprobetech/redprobe)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Go Reference](https://pkg.go.dev/badge/github.com/redprobetech/redprobe.svg)](https://pkg.go.dev/github.com/redprobetech/redprobe)
 
