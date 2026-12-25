@@ -9,7 +9,7 @@ before:
 
 builds:
   - id: redprobe
-    main: ./cmd/cli
+    main: ./cmd/redprobe
     binary: redprobe
     env:
       - CGO_ENABLED=0

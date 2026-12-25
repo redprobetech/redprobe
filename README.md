@@ -45,7 +45,7 @@ redprobe version
 **With Go** (requires Go 1.26+):
 
 ```bash
-go install github.com/redprobetech/redprobe/cmd/cli@latest
+go install github.com/redprobetech/redprobe/cmd/redprobe@latest
 ```
 
 The installed binary is named `cli` (after its directory). Rename it to `redprobe` if you like, or build from source as shown below.
@@ -57,7 +57,7 @@ Redprobe calls the scanner binaries (`subfinder`, `httpx`, `katana`, `nuclei`, `
 Requires Go 1.26+ and the scanner binaries (`subfinder`, `httpx`, `katana`, `nuclei`, `dalfox`) on your `PATH`.
 
 ```bash
-go build -o redprobe ./cmd/cli
+go build -o redprobe ./cmd/redprobe
 export LLM_API_KEY="your-key"
 ./redprobe -target https://example.com -token <your-verify-token> -out report.json
 ```
@@ -110,7 +110,7 @@ Redprobe runs a deterministic 4-stage pipeline with hard-coded safety guardrails
 ## Project layout
 
 ```
-cmd/cli/            CLI entry point
+cmd/redprobe/       CLI entry point
 internal/verify/    domain ownership verification
 internal/scanner/   wrappers around the scanner binaries
 internal/agent/     pipeline and LLM planner

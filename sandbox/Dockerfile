@@ -12,7 +12,7 @@ RUN go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest 
 
 WORKDIR /src
 COPY . .
-RUN CGO_ENABLED=0 go build -o /go/bin/redprobe ./cmd/cli
+RUN CGO_ENABLED=0 go build -o /go/bin/redprobe ./cmd/redprobe
 
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates libpcap bind-tools
