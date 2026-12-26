@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `-sqli-max-urls` flag (default `3`): how many crawled URLs with query parameters get the SQL injection check after recon. `0` turns the automatic run off; negative values are rejected.
+- Native, non-destructive SQL injection check (`sqli`): runs on up to 3 crawled URLs with query parameters and can be chosen by the planner for other in-scope URLs. Uses GET requests only and changes one parameter at a time. Detects error-based injection (MySQL, PostgreSQL, MSSQL, Oracle and SQLite error messages that appear only after a quote is added) and boolean-based injection (true/false conditions, confirmed twice). No stacked queries, data-changing statements or time delays. Capped at 4 parameters and 30 requests per URL, and `max(150, sqli-max-urls × 30 + 60)` requests per scan. Findings are evidence-backed and added to the report directly.
 - Passive security headers and TLS check (`headers_tls`): runs on the target after recon and can be chosen by the planner for other in-scope URLs. Reports missing or weak HSTS, CSP (including `'unsafe-inline'`/`'unsafe-eval'` scripts), `X-Content-Type-Options`, clickjacking protection and `Referrer-Policy`, `Server`/`X-Powered-By` version disclosure, TLS below 1.2, expired or soon-expiring certificates, hostname mismatch, and self-signed or untrusted chains. Findings are evidence-backed and added to the report directly.
 - `GOVERNANCE.md` describing the project's governance, and `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), linked from the README and CONTRIBUTING.md.
 

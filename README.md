@@ -79,6 +79,7 @@ Then pass the same token with `-token`.
 | `-token` | | Ownership verification token |
 | `-severity` | `medium,high,critical` | nuclei severities to report |
 | `-max-steps` | `6` | Maximum LLM planner steps |
+| `-sqli-max-urls` | `3` | Crawled URLs with query parameters tested for SQL injection after recon (`0` turns this off; the planner can still run the check) |
 | `-out` | `report.json` | Output report path |
 | `-skip-verify` | `false` | Skip ownership check (local benchmarks only) |
 | `-allow-local` | `false` | Allow localhost/private IPs (local benchmarks only) |
@@ -96,8 +97,8 @@ Then pass the same token with `-token`.
 Redprobe runs a deterministic 4-stage pipeline with hard-coded safety guardrails:
 
 1. **Verify:** confirms domain control via DNS TXT or a well-known file.
-2. **Recon:** runs `subfinder`, `httpx` and `katana` with strict timeouts, plus a passive security headers and TLS check on the target.
-3. **Targeted probe:** a bounded LLM loop (6 steps by default) chooses stack-specific `nuclei` tags, `dalfox` XSS checks, safe HTTP probes, and the headers and TLS check on other in-scope hosts.
+2. **Recon:** runs `subfinder`, `httpx` and `katana` with strict timeouts, plus a passive security headers and TLS check on the target and a non-destructive SQL injection check on up to 3 crawled URLs with query parameters (set with `-sqli-max-urls`).
+3. **Targeted probe:** a bounded LLM loop (6 steps by default) chooses stack-specific `nuclei` tags, `dalfox` XSS checks, safe HTTP probes, the headers and TLS check on other in-scope hosts, and the SQL injection check on other parameterized URLs.
 4. **Confirm and report:** deduplicates findings, keeps those with evidence, and writes the report.
 
 ### Security headers and TLS check
@@ -117,6 +118,17 @@ A passive, non-destructive check (one GET request and one TLS handshake per URL)
 | Certificate expires within 14 days | low |
 | Certificate hostname mismatch | medium |
 | Self-signed or untrusted certificate chain | medium |
+
+### SQL injection check
+
+A native, non-destructive check (`sqli`) on in-scope URLs with query parameters. It sends GET requests only and changes one parameter at a time. It never uses stacked queries, comments, `UNION`, data-changing statements or time delays. Findings go straight to the report:
+
+| Check | Severity | Confidence |
+|---|---|---|
+| Error-based: a `'` or `"` makes the response show a MySQL, PostgreSQL, MSSQL, Oracle or SQLite error that the normal response does not | high | confirmed |
+| Boolean-based: `AND 1=1`-style conditions return the normal page and `AND 1=2`-style conditions clearly change it (status or size), confirmed by a second true/false pair | high | likely |
+
+By default it runs on up to 3 crawled URLs with query parameters; change this with `-sqli-max-urls` (`0` turns the automatic run off). Limits: up to 4 parameters and 30 requests per URL. The per-scan cap is `max(150, sqli-max-urls × 30 + 60)` requests, so every automatically tested URL gets its full budget plus 60 requests for URLs the planner picks. Pages that change between two identical requests are skipped for the boolean test to avoid false positives.
 
 ### Built-in safety guardrails
 

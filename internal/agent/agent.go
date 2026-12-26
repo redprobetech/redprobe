@@ -42,13 +42,17 @@ type Config struct {
 	SkipVerify  bool // ONLY for local Juice Shop benchmarks
 	AllowLocal  bool // ONLY for local Juice Shop benchmarks
 	MaxSteps    int
+	// SQLiMaxURLs is how many crawled URLs with query parameters get the sqli check
+	// automatically after recon. 0 disables that run (the planner can still pick sqli);
+	// negative is an error. The CLI passes DefaultSQLiMaxURLs unless told otherwise.
+	SQLiMaxURLs int
 	Emit        func(stage, msg string)
 
 	// Dependencies. LLM is required; the others default to the real implementations.
 	LLM      LLM
 	Verifier Verifier
 	Scanner  Scanner
-	HTTP     HTTPDoer         // used by the http_probe and headers_tls tools
+	HTTP     HTTPDoer         // used by the http_probe, headers_tls and sqli tools
 	TLS      TLSProber        // used by the headers_tls tool
 	Now      func() time.Time // clock for certificate expiry checks
 }
@@ -56,7 +60,7 @@ type Config struct {
 type PlanAction struct {
 	Done   bool   `json:"done"`
 	Reason string `json:"reason"`
-	Tool   string `json:"tool"`   // nuclei | dalfox | http_probe | headers_tls
+	Tool   string `json:"tool"`   // nuclei | dalfox | http_probe | headers_tls | sqli
 	Target string `json:"target"` // URL inside scope
 	Tags   string `json:"tags"`   // optional nuclei tags
 }
@@ -76,6 +80,9 @@ const maxObservation = 6000
 func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 	if cfg.LLM == nil {
 		return nil, errors.New("agent: Config.LLM is required")
+	}
+	if cfg.SQLiMaxURLs < 0 {
+		return nil, fmt.Errorf("agent: SQLiMaxURLs must be 0 or greater, got %d", cfg.SQLiMaxURLs)
 	}
 	if cfg.MaxSteps <= 0 {
 		cfg.MaxSteps = 6
@@ -114,17 +121,26 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 	if now == nil {
 		now = time.Now
 	}
-	// Deterministic, evidence-backed findings from the passive headers_tls check.
+	// Deterministic, evidence-backed findings from the headers_tls and sqli checks.
 	var passive []Finding
 	seen := map[string]bool{}
-	runHeadersTLS := func(target string) (string, error) {
-		found, summary, err := headersTLSCheck(ctx, httpc, prober, now(), target)
+	addFindings := func(found []Finding) {
 		for _, f := range found {
 			if key := f.Endpoint + "|" + f.Title; !seen[key] {
 				seen[key] = true
 				passive = append(passive, f)
 			}
 		}
+	}
+	runHeadersTLS := func(target string) (string, error) {
+		found, summary, err := headersTLSCheck(ctx, httpc, prober, now(), target)
+		addFindings(found)
+		return summary, err
+	}
+	sqli := newSQLiProber(httpc, cfg.SQLiMaxURLs)
+	runSQLi := func(target string) (string, error) {
+		found, summary, err := sqli.check(ctx, target)
+		addFindings(found)
 		return summary, err
 	}
 
@@ -179,6 +195,20 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 	// Stage 3: Bounded LLM Planner Loop
 	observations := []string{"HTTPX:\n" + httpxOut, "KATANA:\n" + katanaOut, "HEADERS_TLS " + cfg.Target + ":\n" + headersOut}
 
+	// Non-destructive SQL injection check on the first few crawled URLs that have query parameters.
+	for _, u := range sqliCandidates(katanaOut, cfg.SQLiMaxURLs) {
+		if err := ver.ValidateTargetURL(ctx, u, cfg.RootDomain, cfg.AllowLocal); err != nil {
+			continue
+		}
+		emit("recon", "Checking "+u+" for SQL injection...")
+		out, err := runSQLi(u)
+		if err != nil {
+			emit("recon", "sqli failed: "+err.Error())
+			out = "ERROR: " + err.Error()
+		}
+		observations = append(observations, "SQLI "+u+":\n"+clip(out, maxObservation))
+	}
+
 	for step := 1; step <= cfg.MaxSteps; step++ {
 		emit("probe", fmt.Sprintf("Planning step %d/%d...", step, cfg.MaxSteps))
 		action, err := nextAction(ctx, cfg.LLM, cfg.Target, observations)
@@ -207,6 +237,8 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 			out, toolErr = safeHTTPProbe(ctx, httpc, action.Target)
 		case "headers_tls":
 			out, toolErr = runHeadersTLS(action.Target)
+		case "sqli":
+			out, toolErr = runSQLi(action.Target)
 		default:
 			out = "unknown tool: " + action.Tool
 		}
@@ -260,8 +292,8 @@ func clip(s string, max int) string {
 }
 
 func nextAction(ctx context.Context, llm LLM, target string, obs []string) (PlanAction, error) {
-	system := `You are Redprobe's security planner. Return ONLY valid JSON: {"done": bool, "reason": string, "tool": "nuclei|dalfox|http_probe|headers_tls", "target": "<url inside scope>", "tags": "<optional nuclei tags>"}.
-Pick the next focused, non-destructive check for the detected stack. headers_tls checks security headers and TLS of one URL (already run on the main target; use it for other in-scope hosts). Set done=true when no further high-signal checks remain.`
+	system := `You are Redprobe's security planner. Return ONLY valid JSON: {"done": bool, "reason": string, "tool": "nuclei|dalfox|http_probe|headers_tls|sqli", "target": "<url inside scope>", "tags": "<optional nuclei tags>"}.
+Pick the next focused, non-destructive check for the detected stack. headers_tls checks security headers and TLS of one URL (already run on the main target; use it for other in-scope hosts). sqli tests one in-scope URL with query parameters for SQL injection using GET requests only (may already have run on some crawled URLs with parameters, shown as SQLI observations; use it for other parameterized URLs, especially ones that look database-backed such as id=, search= or category=). Set done=true when no further high-signal checks remain.`
 	user := fmt.Sprintf("Target: %s\n\nObservations so far:\n%s", target, strings.Join(obs, "\n---\n"))
 	raw, err := llm.CompleteJSON(ctx, system, user)
 	if err != nil {
@@ -276,7 +308,7 @@ Pick the next focused, non-destructive check for the detected stack. headers_tls
 
 func synthesizeFindings(ctx context.Context, llm LLM, target string, obs []string) ([]Finding, error) {
 	system := `You are Redprobe's finding verifier. Return ONLY valid JSON: {"findings": [{"title","severity","confidence","endpoint","evidence","impact","remediation"}]}.
-Drop unverified noise. Do not repeat HEADERS_TLS findings; they are already in the report. Only include findings backed by concrete evidence in the observations. Severity must be critical|high|medium|low|info.`
+Drop unverified noise. Do not repeat HEADERS_TLS or SQLI findings, or sqli tool results; they are already in the report. Only include findings backed by concrete evidence in the observations. Severity must be critical|high|medium|low|info.`
 	user := fmt.Sprintf("Target: %s\n\nAll scan observations:\n%s", target, strings.Join(obs, "\n---\n"))
 	raw, err := llm.CompleteJSON(ctx, system, user)
 	if err != nil {
