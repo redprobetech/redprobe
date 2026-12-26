@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net/http"
@@ -132,4 +133,36 @@ func resp(status int, body string, hdr map[string]string) *http.Response {
 		h.Set(k, v)
 	}
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: h}
+}
+
+// mockTLS is a TLSProber that records handshakes and returns a canned state.
+type mockTLS struct {
+	mu    sync.Mutex
+	state tls.ConnectionState
+	err   error
+	addrs []string
+}
+
+func (m *mockTLS) Handshake(_ context.Context, addr, serverName string) (tls.ConnectionState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.addrs = append(m.addrs, addr+" sni="+serverName)
+	return m.state, m.err
+}
+
+func (m *mockTLS) calls() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.addrs...)
+}
+
+// secureHeaders passes every headers_tls rule.
+func secureHeaders() map[string]string {
+	return map[string]string{
+		"Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+		"Content-Security-Policy":   "default-src 'self'; frame-ancestors 'none'",
+		"X-Content-Type-Options":    "nosniff",
+		"X-Frame-Options":           "DENY",
+		"Referrer-Policy":           "strict-origin-when-cross-origin",
+	}
 }

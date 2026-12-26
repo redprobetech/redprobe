@@ -96,9 +96,27 @@ Then pass the same token with `-token`.
 Redprobe runs a deterministic 4-stage pipeline with hard-coded safety guardrails:
 
 1. **Verify:** confirms domain control via DNS TXT or a well-known file.
-2. **Recon:** runs `subfinder`, `httpx` and `katana` with strict timeouts.
-3. **Targeted probe:** a bounded LLM loop (6 steps by default) chooses stack-specific `nuclei` tags, `dalfox` XSS checks, and safe HTTP probes.
+2. **Recon:** runs `subfinder`, `httpx` and `katana` with strict timeouts, plus a passive security headers and TLS check on the target.
+3. **Targeted probe:** a bounded LLM loop (6 steps by default) chooses stack-specific `nuclei` tags, `dalfox` XSS checks, safe HTTP probes, and the headers and TLS check on other in-scope hosts.
 4. **Confirm and report:** deduplicates findings, keeps those with evidence, and writes the report.
+
+### Security headers and TLS check
+
+A passive, non-destructive check (one GET request and one TLS handshake per URL) that adds evidence-backed findings straight to the report:
+
+| Check | Severity |
+|---|---|
+| Missing `Strict-Transport-Security` (HTTPS) or `max-age` below 15552000 | low |
+| Missing `Content-Security-Policy`, or `'unsafe-inline'` / `'unsafe-eval'` in `script-src` / `default-src` | low |
+| `X-Content-Type-Options` missing or not `nosniff` | low |
+| No clickjacking protection (no `X-Frame-Options` and no CSP `frame-ancestors`) | low |
+| Missing `Referrer-Policy` | info |
+| Version disclosed in `Server` or `X-Powered-By` | info |
+| TLS 1.0 / 1.1 negotiated | medium |
+| Certificate expired | medium |
+| Certificate expires within 14 days | low |
+| Certificate hostname mismatch | medium |
+| Self-signed or untrusted certificate chain | medium |
 
 ### Built-in safety guardrails
 
