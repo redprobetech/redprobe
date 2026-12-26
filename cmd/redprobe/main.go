@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/signal"
@@ -19,22 +21,22 @@ func main() {
 		return
 	}
 
-	target := flag.String("target", "", "Target URL (e.g. https://example.com)")
-	token := flag.String("token", "", "Ownership verification token")
-	skipVerify := flag.Bool("skip-verify", false, "Skip DNS/file check (local benchmarks only)")
-	allowLocal := flag.Bool("allow-local", false, "Allow localhost/private IPs (local benchmarks only)")
-	severity := flag.String("severity", "medium,high,critical", "nuclei severities (e.g. low,medium,high,critical)")
-	maxSteps := flag.Int("max-steps", 6, "max LLM planner steps")
-	outFile := flag.String("out", "report.json", "Output report path")
-	flag.Parse()
+	opts, err := parseFlags(os.Args[1:], os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 
-	if *target == "" {
+	if opts.target == "" {
 		fmt.Fprintln(os.Stderr, "usage: redprobe -target https://example.com -token <token>")
 		os.Exit(1)
 	}
-	u, err := url.Parse(*target)
+	u, err := url.Parse(opts.target)
 	if err != nil || u.Hostname() == "" {
-		fmt.Fprintf(os.Stderr, "invalid target URL: %s\n", *target)
+		fmt.Fprintf(os.Stderr, "invalid target URL: %s\n", opts.target)
 		os.Exit(1)
 	}
 
@@ -53,14 +55,15 @@ func main() {
 	defer stop()
 
 	tools := scanner.New()
-	tools.NucleiSeverity = *severity
+	tools.NucleiSeverity = opts.severity
 	findings, err := agent.Run(ctx, agent.Config{
-		Target:      *target,
+		Target:      opts.target,
 		RootDomain:  u.Hostname(),
-		VerifyToken: *token,
-		SkipVerify:  *skipVerify,
-		AllowLocal:  *allowLocal,
-		MaxSteps:    *maxSteps,
+		VerifyToken: opts.token,
+		SkipVerify:  opts.skipVerify,
+		AllowLocal:  opts.allowLocal,
+		MaxSteps:    opts.maxSteps,
+		SQLiMaxURLs: opts.sqliMaxURLs,
 		LLM:         agent.NewOpenAIClient(llmCfg),
 		Scanner:     tools,
 	})
@@ -74,9 +77,37 @@ func main() {
 		fmt.Fprintf(os.Stderr, "encode report failed: %v\n", err)
 		os.Exit(1)
 	}
-	if err := os.WriteFile(*outFile, data, 0o644); err != nil {
+	if err := os.WriteFile(opts.outFile, data, 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "write report failed: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("Done. %d confirmed findings saved to %s\n", len(findings), *outFile)
+	fmt.Printf("Done. %d confirmed findings saved to %s\n", len(findings), opts.outFile)
+}
+
+type options struct {
+	target, token, severity, outFile string
+	skipVerify, allowLocal           bool
+	maxSteps, sqliMaxURLs            int
+}
+
+// parseFlags parses the command-line flags. Errors and usage go to stderr.
+func parseFlags(args []string, stderr io.Writer) (options, error) {
+	var o options
+	fs := flag.NewFlagSet("redprobe", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&o.target, "target", "", "Target URL (e.g. https://example.com)")
+	fs.StringVar(&o.token, "token", "", "Ownership verification token")
+	fs.BoolVar(&o.skipVerify, "skip-verify", false, "Skip DNS/file check (local benchmarks only)")
+	fs.BoolVar(&o.allowLocal, "allow-local", false, "Allow localhost/private IPs (local benchmarks only)")
+	fs.StringVar(&o.severity, "severity", "medium,high,critical", "nuclei severities (e.g. low,medium,high,critical)")
+	fs.IntVar(&o.maxSteps, "max-steps", 6, "max LLM planner steps")
+	fs.IntVar(&o.sqliMaxURLs, "sqli-max-urls", agent.DefaultSQLiMaxURLs, "crawled URLs with query parameters to test for SQL injection (0 disables)")
+	fs.StringVar(&o.outFile, "out", "report.json", "Output report path")
+	if err := fs.Parse(args); err != nil {
+		return o, err
+	}
+	if o.sqliMaxURLs < 0 {
+		return o, fmt.Errorf("invalid -sqli-max-urls %d: must be 0 or greater (0 disables the automatic SQL injection check)", o.sqliMaxURLs)
+	}
+	return o, nil
 }

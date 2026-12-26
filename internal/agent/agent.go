@@ -42,6 +42,10 @@ type Config struct {
 	SkipVerify  bool // ONLY for local Juice Shop benchmarks
 	AllowLocal  bool // ONLY for local Juice Shop benchmarks
 	MaxSteps    int
+	// SQLiMaxURLs is how many crawled URLs with query parameters get the sqli check
+	// automatically after recon. 0 disables that run (the planner can still pick sqli);
+	// negative is an error. The CLI passes DefaultSQLiMaxURLs unless told otherwise.
+	SQLiMaxURLs int
 	Emit        func(stage, msg string)
 
 	// Dependencies. LLM is required; the others default to the real implementations.
@@ -76,6 +80,9 @@ const maxObservation = 6000
 func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 	if cfg.LLM == nil {
 		return nil, errors.New("agent: Config.LLM is required")
+	}
+	if cfg.SQLiMaxURLs < 0 {
+		return nil, fmt.Errorf("agent: SQLiMaxURLs must be 0 or greater, got %d", cfg.SQLiMaxURLs)
 	}
 	if cfg.MaxSteps <= 0 {
 		cfg.MaxSteps = 6
@@ -130,7 +137,7 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 		addFindings(found)
 		return summary, err
 	}
-	sqli := newSQLiProber(httpc)
+	sqli := newSQLiProber(httpc, cfg.SQLiMaxURLs)
 	runSQLi := func(target string) (string, error) {
 		found, summary, err := sqli.check(ctx, target)
 		addFindings(found)
@@ -189,7 +196,7 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 	observations := []string{"HTTPX:\n" + httpxOut, "KATANA:\n" + katanaOut, "HEADERS_TLS " + cfg.Target + ":\n" + headersOut}
 
 	// Non-destructive SQL injection check on the first few crawled URLs that have query parameters.
-	for _, u := range sqliCandidates(katanaOut, sqliDefaultURLs) {
+	for _, u := range sqliCandidates(katanaOut, cfg.SQLiMaxURLs) {
 		if err := ver.ValidateTargetURL(ctx, u, cfg.RootDomain, cfg.AllowLocal); err != nil {
 			continue
 		}
@@ -286,7 +293,7 @@ func clip(s string, max int) string {
 
 func nextAction(ctx context.Context, llm LLM, target string, obs []string) (PlanAction, error) {
 	system := `You are Redprobe's security planner. Return ONLY valid JSON: {"done": bool, "reason": string, "tool": "nuclei|dalfox|http_probe|headers_tls|sqli", "target": "<url inside scope>", "tags": "<optional nuclei tags>"}.
-Pick the next focused, non-destructive check for the detected stack. headers_tls checks security headers and TLS of one URL (already run on the main target; use it for other in-scope hosts). sqli tests one in-scope URL with query parameters for SQL injection using GET requests only (already run on up to 3 crawled URLs with parameters, shown as SQLI observations; use it for other parameterized URLs, especially ones that look database-backed such as id=, search= or category=). Set done=true when no further high-signal checks remain.`
+Pick the next focused, non-destructive check for the detected stack. headers_tls checks security headers and TLS of one URL (already run on the main target; use it for other in-scope hosts). sqli tests one in-scope URL with query parameters for SQL injection using GET requests only (may already have run on some crawled URLs with parameters, shown as SQLI observations; use it for other parameterized URLs, especially ones that look database-backed such as id=, search= or category=). Set done=true when no further high-signal checks remain.`
 	user := fmt.Sprintf("Target: %s\n\nObservations so far:\n%s", target, strings.Join(obs, "\n---\n"))
 	raw, err := llm.CompleteJSON(ctx, system, user)
 	if err != nil {

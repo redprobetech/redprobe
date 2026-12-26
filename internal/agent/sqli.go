@@ -18,8 +18,8 @@ import (
 const (
 	sqliMaxParams   = 4         // parameters tested per URL
 	sqliMaxPerURL   = 30        // requests per URL
-	sqliMaxTotal    = 150       // requests per scan
-	sqliDefaultURLs = 3         // crawled URLs tested automatically after recon
+	sqliMinTotal    = 150       // minimum requests per scan
+	sqliPlannerPool = 60        // extra requests per scan for planner-chosen URLs
 	sqliMaxBody     = 256 << 10 // bytes read per response
 	sqliMaxSnippet  = 200
 )
@@ -58,8 +58,17 @@ type sqliProber struct {
 	left   int // requests left for the whole scan
 }
 
-func newSQLiProber(client HTTPDoer) *sqliProber {
-	return &sqliProber{client: client, left: sqliMaxTotal}
+// DefaultSQLiMaxURLs is how many crawled URLs the CLI tests for SQL injection by default.
+const DefaultSQLiMaxURLs = 3
+
+// sqliScanCap is the per-scan request cap: enough for every automatically tested URL
+// plus room for planner-chosen ones, and never below sqliMinTotal.
+func sqliScanCap(maxURLs int) int {
+	return max(sqliMinTotal, maxURLs*sqliMaxPerURL+sqliPlannerPool)
+}
+
+func newSQLiProber(client HTTPDoer, maxURLs int) *sqliProber {
+	return &sqliProber{client: client, left: sqliScanCap(maxURLs)}
 }
 
 // check tests up to sqliMaxParams query parameters of rawURL for SQL injection.
@@ -257,6 +266,9 @@ func abs(n int) int {
 // sqliCandidates picks crawled URLs with query parameters, one per host+path+parameter set.
 func sqliCandidates(crawl string, limit int) []string {
 	var out []string
+	if limit <= 0 {
+		return nil
+	}
 	seen := map[string]bool{}
 	for _, line := range strings.Split(crawl, "\n") {
 		u, err := url.Parse(strings.TrimSpace(line))
