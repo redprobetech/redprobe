@@ -48,13 +48,15 @@ type Config struct {
 	LLM      LLM
 	Verifier Verifier
 	Scanner  Scanner
-	HTTP     HTTPDoer // used by the http_probe tool
+	HTTP     HTTPDoer         // used by the http_probe and headers_tls tools
+	TLS      TLSProber        // used by the headers_tls tool
+	Now      func() time.Time // clock for certificate expiry checks
 }
 
 type PlanAction struct {
 	Done   bool   `json:"done"`
 	Reason string `json:"reason"`
-	Tool   string `json:"tool"`   // nuclei | dalfox | http_probe
+	Tool   string `json:"tool"`   // nuclei | dalfox | http_probe | headers_tls
 	Target string `json:"target"` // URL inside scope
 	Tags   string `json:"tags"`   // optional nuclei tags
 }
@@ -104,6 +106,28 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 		}
 	}
 
+	prober := cfg.TLS
+	if prober == nil {
+		prober = NetTLSProber{Timeout: 10 * time.Second}
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	// Deterministic, evidence-backed findings from the passive headers_tls check.
+	var passive []Finding
+	seen := map[string]bool{}
+	runHeadersTLS := func(target string) (string, error) {
+		found, summary, err := headersTLSCheck(ctx, httpc, prober, now(), target)
+		for _, f := range found {
+			if key := f.Endpoint + "|" + f.Title; !seen[key] {
+				seen[key] = true
+				passive = append(passive, f)
+			}
+		}
+		return summary, err
+	}
+
 	// Stage 1: Verify ownership + scope
 	emit("verify", "Checking domain authorization...")
 	if !cfg.SkipVerify {
@@ -144,8 +168,16 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 		emit("recon", "katana failed: "+err.Error())
 	}
 
+	// Passive check on the (already validated) target: one GET plus one TLS handshake.
+	emit("recon", "Checking security headers and TLS...")
+	headersOut, err := runHeadersTLS(cfg.Target)
+	if err != nil {
+		emit("recon", "headers_tls failed: "+err.Error())
+		headersOut = "ERROR: " + err.Error()
+	}
+
 	// Stage 3: Bounded LLM Planner Loop
-	observations := []string{"HTTPX:\n" + httpxOut, "KATANA:\n" + katanaOut}
+	observations := []string{"HTTPX:\n" + httpxOut, "KATANA:\n" + katanaOut, "HEADERS_TLS " + cfg.Target + ":\n" + headersOut}
 
 	for step := 1; step <= cfg.MaxSteps; step++ {
 		emit("probe", fmt.Sprintf("Planning step %d/%d...", step, cfg.MaxSteps))
@@ -173,6 +205,8 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 			out, toolErr = sc.Dalfox(ctx, action.Target)
 		case "http_probe":
 			out, toolErr = safeHTTPProbe(ctx, httpc, action.Target)
+		case "headers_tls":
+			out, toolErr = runHeadersTLS(action.Target)
 		default:
 			out = "unknown tool: " + action.Tool
 		}
@@ -185,7 +219,11 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 
 	// Stage 4: Confirm & Write Findings
 	emit("report", "Confirming findings and drafting report...")
-	return synthesizeFindings(ctx, cfg.LLM, cfg.Target, observations)
+	findings, err := synthesizeFindings(ctx, cfg.LLM, cfg.Target, observations)
+	if err != nil {
+		return nil, err
+	}
+	return append(findings, passive...), nil
 }
 
 func safeHTTPProbe(ctx context.Context, client HTTPDoer, rawURL string) (string, error) {
@@ -222,8 +260,8 @@ func clip(s string, max int) string {
 }
 
 func nextAction(ctx context.Context, llm LLM, target string, obs []string) (PlanAction, error) {
-	system := `You are Redprobe's security planner. Return ONLY valid JSON: {"done": bool, "reason": string, "tool": "nuclei|dalfox|http_probe", "target": "<url inside scope>", "tags": "<optional nuclei tags>"}.
-Pick the next focused, non-destructive check for the detected stack. Set done=true when no further high-signal checks remain.`
+	system := `You are Redprobe's security planner. Return ONLY valid JSON: {"done": bool, "reason": string, "tool": "nuclei|dalfox|http_probe|headers_tls", "target": "<url inside scope>", "tags": "<optional nuclei tags>"}.
+Pick the next focused, non-destructive check for the detected stack. headers_tls checks security headers and TLS of one URL (already run on the main target; use it for other in-scope hosts). Set done=true when no further high-signal checks remain.`
 	user := fmt.Sprintf("Target: %s\n\nObservations so far:\n%s", target, strings.Join(obs, "\n---\n"))
 	raw, err := llm.CompleteJSON(ctx, system, user)
 	if err != nil {
@@ -238,7 +276,7 @@ Pick the next focused, non-destructive check for the detected stack. Set done=tr
 
 func synthesizeFindings(ctx context.Context, llm LLM, target string, obs []string) ([]Finding, error) {
 	system := `You are Redprobe's finding verifier. Return ONLY valid JSON: {"findings": [{"title","severity","confidence","endpoint","evidence","impact","remediation"}]}.
-Drop unverified noise. Only include findings backed by concrete evidence in the observations. Severity must be critical|high|medium|low|info.`
+Drop unverified noise. Do not repeat HEADERS_TLS findings; they are already in the report. Only include findings backed by concrete evidence in the observations. Severity must be critical|high|medium|low|info.`
 	user := fmt.Sprintf("Target: %s\n\nAll scan observations:\n%s", target, strings.Join(obs, "\n---\n"))
 	raw, err := llm.CompleteJSON(ctx, system, user)
 	if err != nil {

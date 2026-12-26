@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/redprobetech/redprobe/internal/verify"
 )
@@ -37,8 +39,12 @@ func baseCfg(ev *events, llm LLM, v Verifier, s Scanner) Config {
 		Target: "https://example.com", RootDomain: "example.com", VerifyToken: "tok",
 		Emit: ev.emit, LLM: llm, Verifier: v, Scanner: s,
 		HTTP: doerFunc(func(r *http.Request) (*http.Response, error) {
-			return resp(200, "hello from "+r.URL.Host, map[string]string{"Server": "mock", "X-A": "1"}), nil
+			h := secureHeaders()
+			h["Server"], h["X-A"] = "mock", "1"
+			return resp(200, "hello from "+r.URL.Host, h), nil
 		}),
+		TLS: &mockTLS{state: tls.ConnectionState{Version: tls.VersionTLS13}},
+		Now: func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) },
 	}
 }
 

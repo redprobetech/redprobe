@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Passive security headers and TLS check (`headers_tls`): runs on the target after recon and can be chosen by the planner for other in-scope URLs. Reports missing or weak HSTS, CSP (including `'unsafe-inline'`/`'unsafe-eval'` scripts), `X-Content-Type-Options`, clickjacking protection and `Referrer-Policy`, `Server`/`X-Powered-By` version disclosure, TLS below 1.2, expired or soon-expiring certificates, hostname mismatch, and self-signed or untrusted chains. Findings are evidence-backed and added to the report directly.
 - `GOVERNANCE.md` describing the project's governance, and `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), linked from the README and CONTRIBUTING.md.
 
 ### Fixed
