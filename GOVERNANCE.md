@@ -4,7 +4,7 @@ This document describes how Redprobe is maintained and how decisions are made.
 
 ## Model
 
-Redprobe uses a solo-maintainer (BDFL-style) model. Julian Enggarrio Putra Pratama ([@enggarrio](https://github.com/enggarrio)) is the project lead and sole maintainer.
+Redprobe uses a solo-maintainer (BDFL-style) model. Julian Enggarrio ([@enggarrio](https://github.com/enggarrio)) is the project lead and sole maintainer.
 
 ## Roles
 
@@ -46,4 +46,4 @@ Changes to this governance document are proposed through a pull request and deci
 
 | Name | GitHub | Role |
 | :--- | :--- | :--- |
-| Julian Enggarrio Putra Pratama | [@enggarrio](https://github.com/enggarrio) | Project lead, maintainer and security lead |
+| Julian Enggarrio | [@enggarrio](https://github.com/enggarrio) | Project lead, maintainer and security lead |
