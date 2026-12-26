@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `GOVERNANCE.md` describing the project's governance, and `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), linked from the README and CONTRIBUTING.md.
+
+### Fixed
+
+- README no longer says the `go install` binary is named `cli`; it is installed as `redprobe`.
+
 ## [0.1.2] - 2026-12-26
 
 ### Fixed

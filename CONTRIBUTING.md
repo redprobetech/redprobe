@@ -37,3 +37,7 @@ go test -race -count=1 ./...
 
 - Bugs and feature requests: open a [GitHub issue](https://github.com/redprobetech/redprobe/issues).
 - Security vulnerabilities: follow [SECURITY.md](./SECURITY.md). Please don't open a public issue.
+
+## Community
+
+See [GOVERNANCE.md](./GOVERNANCE.md) for how the project is maintained and how decisions are made. Everyone taking part is expected to follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
