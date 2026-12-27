@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
 ### Added
 
 - `-sqli-max-urls` flag (default `3`): how many crawled URLs with query parameters get the SQL injection check after recon. `0` turns the automatic run off; negative values are rejected.
