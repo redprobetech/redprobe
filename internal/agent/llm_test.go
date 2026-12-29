@@ -23,6 +23,8 @@ func TestExtractJSON(t *testing.T) {
 		{"fenced json", "```json\n{\"a\":1}\n```", `{"a":1}`},
 		{"fenced bare", "```\n{\"a\":1}\n```", `{"a":1}`},
 		{"prose around", "Sure! Here you go: {\"a\":{\"b\":2}} hope it helps", `{"a":{"b":2}}`},
+		{"array", `[{"a":1}]`, `[{"a":1}]`},
+		{"fenced array", "```json\n[{\"a\":1}]\n```", `[{"a":1}]`},
 		{"no json untouched", "  nope  ", "nope"},
 	}
 	for _, tc := range tests {
@@ -243,6 +245,12 @@ func TestNextAction(t *testing.T) {
 			PlanAction{Reason: "r", Tool: "nuclei", Target: "https://example.com", Tags: "exposure"}, ""},
 		{"code fenced", &mockLLM{responses: []string{"```json\n{\"done\":true,\"reason\":\"enough\"}\n```"}},
 			PlanAction{Done: true, Reason: "enough"}, ""},
+		{"done as string", &mockLLM{responses: []string{`{"done":"true","reason":"enough"}`}},
+			PlanAction{Done: true, Reason: "enough"}, ""},
+		{"done as number", &mockLLM{responses: []string{`{"done":1,"reason":"enough"}`}},
+			PlanAction{Done: true, Reason: "enough"}, ""},
+		{"tags as array and mixed-case tool", &mockLLM{responses: []string{`{"done":false,"reason":"r","tool":"Nuclei","target":"https://example.com","tags":["exposure","misconfig"]}`}},
+			PlanAction{Reason: "r", Tool: "nuclei", Target: "https://example.com", Tags: "exposure,misconfig"}, ""},
 		{"invalid json", &mockLLM{responses: []string{"I cannot help"}}, PlanAction{}, "parse planner JSON"},
 		{"llm error", &mockLLM{err: errors.New("rate limited")}, PlanAction{}, "rate limited"},
 	}
@@ -274,6 +282,7 @@ func TestSynthesizeFindings(t *testing.T) {
 	}{
 		{"plain", &mockLLM{responses: []string{one}}, 1, ""},
 		{"fenced", &mockLLM{responses: []string{"```json\n" + one + "\n```"}}, 1, ""},
+		{"numeric confidence", &mockLLM{responses: []string{`{"findings":[{"title":"Missing CSP","severity":"low","confidence":0.95,"endpoint":"https://example.com","evidence":"no header","impact":"i","remediation":"r"}]}`}}, 1, ""},
 		{"empty list", &mockLLM{responses: []string{`{"findings":[]}`}}, 0, ""},
 		{"missing key yields empty non-nil", &mockLLM{responses: []string{`{}`}}, 0, ""},
 		{"bad json", &mockLLM{responses: []string{"{nope"}}, 0, "parse findings JSON"},
@@ -282,7 +291,7 @@ func TestSynthesizeFindings(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := synthesizeFindings(context.Background(), tc.llm, "https://example.com", []string{"o"})
+			got, err := synthesizeFindings(context.Background(), tc.llm, "https://example.com", []string{"o"}, nil)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err=%v want %q", err, tc.wantErr)
@@ -292,7 +301,7 @@ func TestSynthesizeFindings(t *testing.T) {
 			if err != nil || got == nil || len(got) != tc.wantLen {
 				t.Fatalf("got=%#v err=%v", got, err)
 			}
-			if tc.wantLen == 1 && got[0].Title != "Missing CSP" {
+			if tc.wantLen == 1 && (got[0].Title != "Missing CSP" || got[0].Confidence != "confirmed" || got[0].Severity != "low") {
 				t.Fatalf("unexpected finding %+v", got[0])
 			}
 		})

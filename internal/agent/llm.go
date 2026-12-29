@@ -161,12 +161,25 @@ func tokenLimitRejected(status int, body string) bool {
 	return false
 }
 
-// extractJSON strips markdown code fences / surrounding prose and returns the outermost JSON object.
+// extractJSON strips markdown code fences / surrounding prose and returns the
+// outermost JSON object or array, whichever starts first.
 func extractJSON(raw string) string {
 	s := strings.TrimSpace(raw)
-	start, end := strings.Index(s, "{"), strings.LastIndex(s, "}")
-	if start >= 0 && end > start {
-		return s[start : end+1]
+	objStart, objEnd := strings.Index(s, "{"), strings.LastIndex(s, "}")
+	arrStart, arrEnd := strings.Index(s, "["), strings.LastIndex(s, "]")
+	objOK := objStart >= 0 && objEnd > objStart
+	arrOK := arrStart >= 0 && arrEnd > arrStart
+	switch {
+	case objOK && arrOK:
+		if arrStart < objStart {
+			return s[arrStart : arrEnd+1]
+		}
+		return s[objStart : objEnd+1]
+	case objOK:
+		return s[objStart : objEnd+1]
+	case arrOK:
+		return s[arrStart : arrEnd+1]
+	default:
+		return s
 	}
-	return s
 }
