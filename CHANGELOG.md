@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Stage 4 now checks every finding in code: evidence must appear in the raw output of a tool that touched that URL, or the finding is dropped from the JSON report. Deduplication by endpoint and title applies to all findings, not only headers/TLS and SQL injection. When any finding is dropped as unverified, the CLI prints the count.
+- A scan no longer fails when the model returns a slightly different JSON shape for a finding or planner step. Numeric or differently cased `severity` and `confidence` values are mapped onto the report's canonical strings, one malformed finding is skipped with a logged reason, and remaining findings still go through the evidence check. The JSON report format is unchanged.
 
 ## [0.2.0] - 2026-12-27
 

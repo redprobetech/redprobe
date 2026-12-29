@@ -114,6 +114,37 @@ func TestRunDropsUnverifiedLLMFindings(t *testing.T) {
 	}
 }
 
+func TestRunAcceptsNumericConfidenceAndKeepsEvidenceCheck(t *testing.T) {
+	t.Parallel()
+	ev := &events{}
+	llm := &mockLLM{responses: []string{
+		`{"done":false,"reason":"inspect ftp","tool":"http_probe","target":"https://example.com/ftp"}`,
+		`{"done":true,"reason":"done"}`,
+		`{"findings":[
+			{"title":"Exposed /ftp","severity":"MEDIUM","confidence":0.95,"endpoint":"https://example.com/ftp","evidence":"HTTP 200","impact":"i","remediation":"r"},
+			{"title":"Invented RCE","severity":9.8,"confidence":90,"endpoint":"https://example.com/ftp","evidence":"remote code execution confirmed","impact":"i","remediation":"r"},
+			{"title":"Broken","severity":"high","confidence":{"n":1},"endpoint":"https://example.com/ftp","evidence":"HTTP 200","impact":"i","remediation":"r"}
+		]}`,
+	}}
+	got, err := Run(context.Background(), baseCfg(ev, llm, &mockVerifier{}, &mockScanner{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Title != "Exposed /ftp" {
+		t.Fatalf("findings=%+v", got)
+	}
+	if got[0].Severity != "medium" || got[0].Confidence != "confirmed" {
+		t.Fatalf("report fields were not canonical: %+v", got[0])
+	}
+	joined := ev.joined()
+	if !strings.Contains(joined, "Skipped malformed finding: finding 2: confidence:") {
+		t.Fatalf("skip reason missing:\n%s", joined)
+	}
+	if !strings.Contains(joined, "Dropped 1 unverified finding(s)") {
+		t.Fatalf("evidence check should still drop the invented finding:\n%s", joined)
+	}
+}
+
 func TestRunDoesNotReportDropCountWhenNoneDropped(t *testing.T) {
 	t.Parallel()
 	ev := &events{}

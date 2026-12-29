@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -260,7 +259,7 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 
 	// Stage 4: Confirm & Write Findings
 	emit("report", "Confirming findings and drafting report...")
-	findings, err := synthesizeFindings(ctx, cfg.LLM, cfg.Target, observations)
+	findings, err := synthesizeFindings(ctx, cfg.LLM, cfg.Target, observations, emit)
 	if err != nil {
 		return nil, err
 	}
@@ -305,36 +304,38 @@ func clip(s string, max int) string {
 }
 
 func nextAction(ctx context.Context, llm LLM, target string, obs []string) (PlanAction, error) {
-	system := `You are Redprobe's security planner. Return ONLY valid JSON: {"done": bool, "reason": string, "tool": "nuclei|dalfox|http_probe|headers_tls|sqli", "target": "<url inside scope>", "tags": "<optional nuclei tags>"}.
+	system := `You are Redprobe's security planner. Return ONLY valid JSON with these types: {"done": boolean, "reason": string, "tool": string, "target": string, "tags": string}.
+done must be the JSON boolean true or false, not a string or number. tool must be one of nuclei, dalfox, http_probe, headers_tls, sqli. target must be a URL inside scope. tags must be a single comma-separated string of nuclei tags, not an array.
 Pick the next focused, non-destructive check for the detected stack. headers_tls checks security headers and TLS of one URL (already run on the main target; use it for other in-scope hosts). sqli tests one in-scope URL with query parameters for SQL injection using GET requests only (may already have run on some crawled URLs with parameters, shown as SQLI observations; use it for other parameterized URLs, especially ones that look database-backed such as id=, search= or category=). Set done=true when no further high-signal checks remain.`
 	user := fmt.Sprintf("Target: %s\n\nObservations so far:\n%s", target, strings.Join(obs, "\n---\n"))
 	raw, err := llm.CompleteJSON(ctx, system, user)
 	if err != nil {
 		return PlanAction{}, err
 	}
-	var a PlanAction
-	if err := json.Unmarshal([]byte(extractJSON(raw)), &a); err != nil {
-		return PlanAction{}, fmt.Errorf("parse planner JSON: %w", err)
-	}
-	return a, nil
+	return parsePlanAction(raw)
 }
 
-func synthesizeFindings(ctx context.Context, llm LLM, target string, obs []string) ([]Finding, error) {
-	system := `You are Redprobe's finding verifier. Return ONLY valid JSON: {"findings": [{"title","severity","confidence","endpoint","evidence","impact","remediation"}]}.
-Drop unverified noise. Do not repeat HEADERS_TLS or SQLI findings, or sqli tool results; they are already in the report. Only include findings backed by concrete evidence in the observations. Copy the evidence text from the observations; do not paraphrase. The endpoint must be a URL the tools actually touched. Severity must be critical|high|medium|low|info.`
+func synthesizeFindings(ctx context.Context, llm LLM, target string, obs []string, emit func(stage, msg string)) ([]Finding, error) {
+	system := `You are Redprobe's finding verifier. Return ONLY valid JSON: {"findings": [finding, ...]}.
+Each finding is an object whose fields are all JSON strings: title, severity, confidence, endpoint, evidence, impact, remediation.
+severity must be one of the strings critical, high, medium, low, info. confidence must be one of the strings confirmed, likely. Do not use numbers, booleans or arrays for any finding field.
+Drop unverified noise. Do not repeat HEADERS_TLS or SQLI findings, or sqli tool results; they are already in the report. Only include findings backed by concrete evidence in the observations. Copy the evidence text from the observations; do not paraphrase. The endpoint must be a URL the tools actually touched.`
 	user := fmt.Sprintf("Target: %s\n\nAll scan observations:\n%s", target, strings.Join(obs, "\n---\n"))
 	raw, err := llm.CompleteJSON(ctx, system, user)
 	if err != nil {
 		return nil, err
 	}
-	var wrap struct {
-		Findings []Finding `json:"findings"`
+	findings, skipped, err := parseFindingsJSON(raw)
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal([]byte(extractJSON(raw)), &wrap); err != nil {
-		return nil, fmt.Errorf("parse findings JSON: %w", err)
+	if emit != nil {
+		for _, reason := range skipped {
+			emit("report", "Skipped malformed finding: "+reason)
+		}
 	}
-	if wrap.Findings == nil {
-		wrap.Findings = []Finding{}
+	if findings == nil {
+		findings = []Finding{}
 	}
-	return wrap.Findings, nil
+	return findings, nil
 }
