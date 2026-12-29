@@ -41,10 +41,16 @@ func main() {
 	}
 
 	// Environment is read here only; the agent receives plain config.
+	maxTokens, err := agent.ParseMaxTokens(os.Getenv("LLM_MAX_TOKENS"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	llmCfg := agent.LLMConfig{
-		APIKey:  os.Getenv("LLM_API_KEY"),
-		BaseURL: os.Getenv("LLM_BASE_URL"),
-		Model:   os.Getenv("LLM_MODEL"),
+		APIKey:    os.Getenv("LLM_API_KEY"),
+		BaseURL:   os.Getenv("LLM_BASE_URL"),
+		Model:     os.Getenv("LLM_MODEL"),
+		MaxTokens: maxTokens,
 	}
 	if llmCfg.APIKey == "" && llmCfg.BaseURL == "" {
 		fmt.Fprintln(os.Stderr, "LLM_API_KEY is not set (or set LLM_BASE_URL for a local OpenAI-compatible server)")

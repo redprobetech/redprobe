@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `LLM_MAX_TOKENS` (default `16384`): every chat-completions request now sends an output token cap so providers do not reserve a large default (often 65536) that spend-capped keys cannot afford. Official OpenAI endpoints receive `max_completion_tokens`; other OpenAI-compatible APIs receive `max_tokens`. Credit or limit rejections tell you to lower `LLM_MAX_TOKENS`.
+
 ### Fixed
 
 - Stage 4 now checks every finding in code: evidence must appear in the raw output of a tool that touched that URL, or the finding is dropped from the JSON report. Deduplication by endpoint and title applies to all findings, not only headers/TLS and SQL injection. When any finding is dropped as unverified, the CLI prints the count.
