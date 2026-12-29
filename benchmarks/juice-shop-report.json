@@ -4,7 +4,7 @@
     "severity": "medium",
     "confidence": "confirmed",
     "endpoint": "http://localhost:3000/ftp",
-    "evidence": "HTTP 200 on /ftp",
+    "evidence": "HTTP 200",
     "impact": "Internal files are downloadable without authentication.",
     "remediation": "Disable directory listing and remove sensitive files from the web root."
   }

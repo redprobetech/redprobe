@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Stage 4 now checks every finding in code: evidence must appear in the raw output of a tool that touched that URL, or the finding is dropped from the JSON report. Deduplication by endpoint and title applies to all findings, not only headers/TLS and SQL injection. When any finding is dropped as unverified, the CLI prints the count.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

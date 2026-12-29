@@ -339,9 +339,15 @@ func TestRunHeadersTLSDefaultAndPlanner(t *testing.T) {
 	if !reflect.DeepEqual(prober.calls(), wantAddrs) {
 		t.Fatalf("handshakes=%v want %v (out-of-scope must be skipped)", prober.calls(), wantAddrs)
 	}
-	// 1 LLM finding + 2 passive findings per host (example.com, app.example.com); repeats are deduplicated.
-	if len(got) != 5 || got[0].Title != "Exposed /ftp" {
+	// The LLM finding quotes evidence and a URL that no tool returned, so it is dropped.
+	// Remaining: 2 passive findings per host (example.com, app.example.com); repeats are deduplicated.
+	if len(got) != 4 {
 		t.Fatalf("findings=%v", titles(got))
+	}
+	for _, f := range got {
+		if f.Title == "Exposed /ftp" {
+			t.Fatalf("unverified LLM finding was kept: %+v", f)
+		}
 	}
 	first := llm.users[0]
 	if !strings.Contains(first, "HEADERS_TLS https://example.com:") || !strings.Contains(first, "[medium] Outdated TLS version negotiated: Server negotiated TLS 1.1") {
