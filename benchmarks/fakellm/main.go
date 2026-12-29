@@ -39,7 +39,9 @@ func main() {
 		var content string
 		if strings.Contains(req.Messages[0].Content, "finding verifier") {
 			user := req.Messages[1].Content
-			ev := "HTTP 200 on /ftp"
+			// Quote a snippet that the HTTP probe actually returned so the
+			// evidence check can confirm it. A paraphrase would be dropped.
+			ev := "HTTP 200"
 			if !strings.Contains(user, "HTTP 200") {
 				ev = "see observations"
 			}

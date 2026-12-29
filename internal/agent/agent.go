@@ -121,26 +121,32 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 	if now == nil {
 		now = time.Now
 	}
-	// Deterministic, evidence-backed findings from the headers_tls and sqli checks.
+	// Findings from the headers_tls and sqli checks, plus every raw tool result
+	// used later to confirm that reported evidence actually came from a tool.
 	var passive []Finding
-	seen := map[string]bool{}
+	var results []toolResult
 	addFindings := func(found []Finding) {
-		for _, f := range found {
-			if key := f.Endpoint + "|" + f.Title; !seen[key] {
-				seen[key] = true
-				passive = append(passive, f)
-			}
-		}
+		passive = append(passive, found...)
 	}
 	runHeadersTLS := func(target string) (string, error) {
 		found, summary, err := headersTLSCheck(ctx, httpc, prober, now(), target)
 		addFindings(found)
+		if err != nil {
+			results = append(results, toolResult{target: target, output: "ERROR: " + err.Error()})
+			return summary, err
+		}
+		results = append(results, checkResult(target, summary, found))
 		return summary, err
 	}
 	sqli := newSQLiProber(httpc, cfg.SQLiMaxURLs)
 	runSQLi := func(target string) (string, error) {
 		found, summary, err := sqli.check(ctx, target)
 		addFindings(found)
+		if err != nil {
+			results = append(results, toolResult{target: target, output: "ERROR: " + err.Error()})
+			return summary, err
+		}
+		results = append(results, checkResult(target, summary, found))
 		return summary, err
 	}
 
@@ -178,11 +184,13 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 	if err != nil {
 		emit("recon", "httpx failed: "+err.Error())
 	}
+	results = append(results, toolResult{target: cfg.Target, output: httpxOut})
 	emit("recon", "Crawling endpoints with katana...")
 	katanaOut, err := sc.Katana(ctx, cfg.Target)
 	if err != nil {
 		emit("recon", "katana failed: "+err.Error())
 	}
+	results = append(results, toolResult{target: cfg.Target, output: katanaOut})
 
 	// Passive check on the (already validated) target: one GET plus one TLS handshake.
 	emit("recon", "Checking security headers and TLS...")
@@ -246,6 +254,7 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 			emit("probe", fmt.Sprintf("%s failed: %v", action.Tool, toolErr))
 			out = fmt.Sprintf("%s\nERROR: %v", out, toolErr)
 		}
+		results = append(results, toolResult{target: action.Target, output: out})
 		observations = append(observations, fmt.Sprintf("STEP %d (%s %s):\n%s", step, action.Tool, action.Target, clip(out, maxObservation)))
 	}
 
@@ -255,7 +264,11 @@ func Run(ctx context.Context, cfg Config) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(findings, passive...), nil
+	kept, dropped := confirmFindings(append(findings, passive...), results)
+	if dropped > 0 {
+		emit("report", fmt.Sprintf("Dropped %d unverified finding(s)", dropped))
+	}
+	return kept, nil
 }
 
 func safeHTTPProbe(ctx context.Context, client HTTPDoer, rawURL string) (string, error) {
@@ -308,7 +321,7 @@ Pick the next focused, non-destructive check for the detected stack. headers_tls
 
 func synthesizeFindings(ctx context.Context, llm LLM, target string, obs []string) ([]Finding, error) {
 	system := `You are Redprobe's finding verifier. Return ONLY valid JSON: {"findings": [{"title","severity","confidence","endpoint","evidence","impact","remediation"}]}.
-Drop unverified noise. Do not repeat HEADERS_TLS or SQLI findings, or sqli tool results; they are already in the report. Only include findings backed by concrete evidence in the observations. Severity must be critical|high|medium|low|info.`
+Drop unverified noise. Do not repeat HEADERS_TLS or SQLI findings, or sqli tool results; they are already in the report. Only include findings backed by concrete evidence in the observations. Copy the evidence text from the observations; do not paraphrase. The endpoint must be a URL the tools actually touched. Severity must be critical|high|medium|low|info.`
 	user := fmt.Sprintf("Target: %s\n\nAll scan observations:\n%s", target, strings.Join(obs, "\n---\n"))
 	raw, err := llm.CompleteJSON(ctx, system, user)
 	if err != nil {

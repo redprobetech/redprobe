@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Go Reference](https://pkg.go.dev/badge/github.com/redprobetech/redprobe.svg)](https://pkg.go.dev/github.com/redprobetech/redprobe)
 
-Redprobe maps your web attack surface, uses an LLM planner to run targeted security checks based on what it finds, confirms findings to cut false positives, and writes a clean JSON report with impact and remediation for each issue.
+Redprobe maps your web attack surface, uses an LLM planner to run targeted security checks based on what it finds, keeps only findings whose evidence appears in the tool output for that URL, and writes a clean JSON report with impact and remediation for each issue.
 
 - **Website and managed service:** [redprobe.tech](https://redprobe.tech)
 - **License:** [MIT](./LICENSE)
@@ -20,7 +20,7 @@ Most automated scanners flood you with hundreds of unverified alerts. Redprobe p
 1. **Verifies domain ownership** before sending a single active probe.
 2. **Maps live hosts and endpoints** of the target.
 3. **Plans targeted checks** instead of blindly firing every template.
-4. **Confirms findings** and reports only what it could back with evidence.
+4. **Checks findings in code**: a finding is kept only when its evidence text appears in the output of a tool that touched that URL. Anything else is dropped.
 
 ## Quickstart
 
@@ -99,11 +99,11 @@ Redprobe runs a deterministic 4-stage pipeline with hard-coded safety guardrails
 1. **Verify:** confirms domain control via DNS TXT or a well-known file.
 2. **Recon:** runs `subfinder`, `httpx` and `katana` with strict timeouts, plus a passive security headers and TLS check on the target and a non-destructive SQL injection check on up to 3 crawled URLs with query parameters (set with `-sqli-max-urls`).
 3. **Targeted probe:** a bounded LLM loop (6 steps by default) chooses stack-specific `nuclei` tags, `dalfox` XSS checks, safe HTTP probes, the headers and TLS check on other in-scope hosts, and the SQL injection check on other parameterized URLs.
-4. **Confirm and report:** deduplicates findings, keeps those with evidence, and writes the report.
+4. **Confirm and report:** the LLM drafts findings from the scan observations. Redprobe then keeps a finding only when, after ignoring case and extra whitespace, its evidence is at least 8 characters and appears in the raw output of a tool that touched that URL (same host and path, or the URL appears in that tool's target or output). Findings that fail are dropped and excluded from the JSON report; if any were dropped, the CLI prints how many. Remaining findings are deduplicated by endpoint and title, including headers/TLS, SQL injection, nuclei, dalfox and HTTP probe results.
 
 ### Security headers and TLS check
 
-A passive, non-destructive check (one GET request and one TLS handshake per URL) that adds evidence-backed findings straight to the report:
+A passive, non-destructive check (one GET request and one TLS handshake per URL). Findings from this check still go through the stage 4 evidence check before they are written to the report:
 
 | Check | Severity |
 |---|---|
@@ -121,7 +121,7 @@ A passive, non-destructive check (one GET request and one TLS handshake per URL)
 
 ### SQL injection check
 
-A native, non-destructive check (`sqli`) on in-scope URLs with query parameters. It sends GET requests only and changes one parameter at a time. It never uses stacked queries, comments, `UNION`, data-changing statements or time delays. Findings go straight to the report:
+A native, non-destructive check (`sqli`) on in-scope URLs with query parameters. It sends GET requests only and changes one parameter at a time. It never uses stacked queries, comments, `UNION`, data-changing statements or time delays. Findings from this check still go through the stage 4 evidence check before they are written to the report:
 
 | Check | Severity | Confidence |
 |---|---|---|
