@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
 ### Added
 
 - `LLM_MAX_TOKENS` (default `16384`): every chat-completions request now sends an output token cap so providers do not reserve a large default (often 65536) that spend-capped keys cannot afford. Official OpenAI endpoints receive `max_completion_tokens`; other OpenAI-compatible APIs receive `max_tokens`. Credit or limit rejections tell you to lower `LLM_MAX_TOKENS`.
