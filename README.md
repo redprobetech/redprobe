@@ -91,6 +91,7 @@ Then pass the same token with `-token`.
 | `LLM_API_KEY` | API key for an OpenAI-compatible provider |
 | `LLM_BASE_URL` | Optional custom endpoint (e.g. a local OpenAI-compatible server) |
 | `LLM_MODEL` | Model name (default `gpt-4o-mini`) |
+| `LLM_MAX_TOKENS` | Output token cap sent on every LLM request (default `16384`). Sized for planner JSON, the findings report, and reasoning tokens that count toward the same limit. Lower it if a spend-capped key is rejected for credits. Official OpenAI (`api.openai.com`) receives this value as `max_completion_tokens`; other OpenAI-compatible endpoints receive `max_tokens`. |
 
 ## Architecture
 
