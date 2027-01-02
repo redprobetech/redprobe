@@ -24,7 +24,7 @@ Include, where possible:
 - The affected version (`redprobe version`)
 - Any suggested fix
 
-You can expect an acknowledgement within a few days. Once the report is confirmed, I'll work on a fix and coordinate disclosure with you.
+You can expect an acknowledgement within 72 hours. Once the report is confirmed, I'll work on a fix and coordinate disclosure with you.
 
 ## Scope
 
